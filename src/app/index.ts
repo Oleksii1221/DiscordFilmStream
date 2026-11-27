@@ -2,6 +2,7 @@ import {
   Client,
   Events,
   GatewayIntentBits,
+  MessageFlags,
   PermissionFlagsBits,
   REST,
   Routes,
@@ -33,62 +34,71 @@ async function main(): Promise<void> {
   client.on(Events.InteractionCreate, async (interaction) => {
     if (!interaction.isChatInputCommand()) return;
 
-    const explicitlyAllowed = config.allowedUserIds.has(interaction.user.id);
-    const hasManageGuild = interaction.memberPermissions?.has(
-      PermissionFlagsBits.ManageGuild,
-    );
-    if (
-      config.allowedUserIds.size > 0
-        ? !explicitlyAllowed
-        : !hasManageGuild
-    ) {
-      await interaction.reply({
-        content: "You are not allowed to control this stream.",
-        ephemeral: true,
-      });
-      return;
-    }
+    try {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
-    if (!interaction.inCachedGuild()) {
-      await interaction.reply({
-        content: "This command can only be used in a server.",
-        ephemeral: true,
-      });
-      return;
-    }
-
-    if (interaction.commandName === "hello") {
-      const member = await interaction.guild.members.fetch(interaction.user.id);
-      const channel = member.voice.channel;
-      if (!channel) {
-        await interaction.reply({
-          content: "Join a voice channel first.",
-          ephemeral: true,
-        });
+      const explicitlyAllowed = config.allowedUserIds.has(interaction.user.id);
+      const hasManageGuild = interaction.memberPermissions?.has(
+        PermissionFlagsBits.ManageGuild,
+      );
+      if (
+        config.allowedUserIds.size > 0
+          ? !explicitlyAllowed
+          : !hasManageGuild
+      ) {
+        await interaction.editReply(
+          "You are not allowed to control this stream.",
+        );
         return;
       }
 
-      await interaction.deferReply({ ephemeral: true });
-      try {
-        await playback.start(interaction.guildId, channel.id);
+      if (!interaction.inCachedGuild()) {
         await interaction.editReply(
-          `Starting the looping video in **${channel.name}**.`,
+          "This command can only be used in a server.",
         );
-      } catch (error) {
-        console.error("Failed to start playback.", error);
+        return;
+      }
+
+      if (interaction.commandName === "hello") {
+        const channel = interaction.member.voice.channel;
+        if (!channel) {
+          await interaction.editReply("Join a voice channel first.");
+          return;
+        }
+
+        if (config.streamUserToken === config.botToken) {
+          await interaction.editReply(
+            "Discord не дозволяє офіційним ботам запускати Go Live. " +
+              "Для відеотрансляції цей проєкт потребує окремого user token, " +
+              "використання якого порушує правила Discord і може призвести до блокування акаунта.",
+          );
+          return;
+        }
+
+        try {
+          await playback.start(interaction.guildId, channel.id);
+          await interaction.editReply(
+            `Starting the looping video in **${channel.name}**.`,
+          );
+        } catch (error) {
+          console.error("Failed to start playback.", error);
+          await interaction.editReply(
+            "Could not start the stream. Check the bot logs and account access.",
+          );
+        }
+        return;
+      }
+
+      if (interaction.commandName === "goodbye") {
+        const stopped = await playback.stop();
         await interaction.editReply(
-          "Could not start the stream. Check the bot logs and account access.",
+          stopped
+            ? "Stopped the stream and left voice."
+            : "Nothing is playing.",
         );
       }
-      return;
-    }
-
-    if (interaction.commandName === "goodbye") {
-      await interaction.deferReply({ ephemeral: true });
-      const stopped = await playback.stop();
-      await interaction.editReply(
-        stopped ? "Stopped the stream and left voice." : "Nothing is playing.",
-      );
+    } catch (error) {
+      console.error("Failed to handle interaction.", error);
     }
   });
 
